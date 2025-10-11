@@ -9,15 +9,14 @@ function formatBytes(bytes) {
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
     let size = bytes;
     let unitIndex = 0;
-    let toFixedNum = 2;
+
     while (size >= 1024 && unitIndex < units.length - 1) {
       size /= 1024;
       unitIndex++;
-      if(unitIndex==0){
-        toFixedNum=0;
-      }
     }
-    return `${size.toFixed(toFixedNum)} ${units[unitIndex]}`;
+
+    const decimalPlaces = unitIndex === 0 ? 0 : 2;
+    return `${size.toFixed(decimalPlaces)} ${units[unitIndex]}`;
   }
 
   function secondToTime(timeType,second){
@@ -50,19 +49,20 @@ function formatBytes(bytes) {
     try {
     const cpu = await si.currentLoad().then(data=>data.currentLoad.toFixed(2));
       const mem = await si.mem();
-      const usedMem = formatBytes(mem.buffcache);
+      const usedMem = formatBytes(mem.used);
       const totalMem = formatBytes(mem.total);
-      const memUsagePercent = ((mem.buffcache / mem.total) * 100).toFixed(2);
-      const memUseractive = formatBytes(mem.active);
+      const memUsagePercent = ((mem.used / mem.total) * 100).toFixed(2);
+      const memActive = formatBytes(mem.active);
       const battery = await si.battery();
       let isCharging = battery.isCharging ? '充電中' : '未充電';
       let timeRemaining = battery.timeRemaining ? `剩餘時間 : ${secondToTime('hours',battery.timeRemaining)}` : '';
-      const network = await si.networkStats(si.defaultInterface);
+      const defaultInterface = await si.networkInterfaceDefault();
+      const network = await si.networkStats(defaultInterface);
 
       console.clear();
       console.log('===效能監測===');
       console.log(`CPU : ${cpu}%`);
-      console.log(`記憶體 : ${memUseractive} / ${usedMem} / ${totalMem} (${memUsagePercent}%)[非積極]`);
+      console.log(`記憶體 : ${usedMem} / ${totalMem} (${memUsagePercent}%) | 活躍:${memActive}`);
       console.log(`系統運行時間 : ${secondToTime('',Math.floor(os.uptime()))}`);
       console.log(`電池容量 : ${battery.percent}% ${isCharging} ${timeRemaining}`);
       console.log(`網路 : ↓:${formatBytes(network[0].rx_sec)}/s / ↑:${formatBytes(network[0].tx_sec)}/s`);
