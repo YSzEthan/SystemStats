@@ -47,17 +47,22 @@ function formatBytes(bytes) {
 
   async function getSystemInfo() {
     try {
-    const cpu = await si.currentLoad().then(data=>data.currentLoad.toFixed(2));
-      const mem = await si.mem();
+      const [cpuData, mem, battery, defaultInterface] = await Promise.all([
+        si.currentLoad(),
+        si.mem(),
+        si.battery(),
+        si.networkInterfaceDefault()
+      ]);
+
+      const network = await si.networkStats(defaultInterface);
+
+      const cpu = cpuData.currentLoad.toFixed(2);
       const usedMem = formatBytes(mem.used);
       const totalMem = formatBytes(mem.total);
       const memUsagePercent = ((mem.used / mem.total) * 100).toFixed(2);
       const memActive = formatBytes(mem.active);
-      const battery = await si.battery();
       let isCharging = battery.isCharging ? '充電中' : '未充電';
-      let timeRemaining = battery.timeRemaining ? `剩餘時間 : ${secondToTime('hours',battery.timeRemaining)}` : '';
-      const defaultInterface = await si.networkInterfaceDefault();
-      const network = await si.networkStats(defaultInterface);
+      let timeRemaining = battery.timeRemaining ? `剩餘時間 : ${secondToTime('',battery.timeRemaining)}` : '';
 
       console.clear();
       console.log('===效能監測===');
@@ -78,9 +83,22 @@ function formatBytes(bytes) {
 let isRunning = true;
 let intervalId = setInterval(getSystemInfo, 1000);
 
+function gracefulShutdown() {
+  clearInterval(intervalId);
+  if (process.stdin.isTTY) {
+    process.stdin.setRawMode(false);
+  }
+  process.stdin.removeAllListeners('keypress');
+  process.stdin.pause();
+  process.exit(0);
+}
+
+process.on('SIGINT', gracefulShutdown);
+process.on('SIGTERM', gracefulShutdown);
+
 process.stdin.on('keypress', (key) => {
   if (key === 'c') {
-    process.exit();
+    gracefulShutdown();
   }else if (key === 's') {
       if (isRunning) {
         clearInterval(intervalId);
