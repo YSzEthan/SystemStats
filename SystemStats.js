@@ -6,43 +6,37 @@ readline.emitKeypressEvents(process.stdin);
 if (process.stdin.isTTY) process.stdin.setRawMode(true);
 
 function formatBytes(bytes) {
+    if (bytes === 0) return '0 B';
+
     const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let size = bytes;
-    let unitIndex = 0;
+    const index = Math.floor(Math.log(bytes) / Math.log(1024));
+    const value = bytes / Math.pow(1024, index);
 
-    while (size >= 1024 && unitIndex < units.length - 1) {
-      size /= 1024;
-      unitIndex++;
-    }
-
-    const decimalPlaces = unitIndex === 0 ? 0 : 2;
-    return `${size.toFixed(decimalPlaces)} ${units[unitIndex]}`;
+    return `${value.toFixed(2)} ${units[index]}`;
   }
 
-  function secondToTime(timeType,second){
-    const days = Math.floor(second / 86400);
-    const hours = Math.floor((second % 86400) / 3600);
-    const minutes = Math.floor((second % 3600) / 60);
-    const seconds = second % 60;
+  function formatUptime(seconds) {
+    if (seconds === 0) return '0秒';
 
-    switch(timeType){
-        case 'days':
-            return `${days}天`;
-        case 'hours':
-            return `${hours}時`;
-        case 'minutes':
-            return `${minutes}分`;
-        default:
-          if(days>0){
-              return `${days}天${hours}時${minutes}分${seconds}秒`;
-          }else if(hours>0){
-              return `${hours}時${minutes}分${seconds}秒`;
-          }else if(minutes>0){
-              return `${minutes}分${seconds}秒`;
-          }else{
-              return `${seconds}秒`;
-          }
+    const units = [
+      { name: '天', value: 86400 },
+      { name: '時', value: 3600 },
+      { name: '分', value: 60 },
+      { name: '秒', value: 1 }
+    ];
+
+    const result = [];
+    let remaining = seconds;
+
+    for (const unit of units) {
+      const count = Math.floor(remaining / unit.value);
+      if (count > 0) {
+        result.push(`${count}${unit.name}`);
+        remaining %= unit.value;
+      }
     }
+
+    return result.join('');
   }
 
   async function getSystemInfo() {
@@ -54,7 +48,14 @@ function formatBytes(bytes) {
         si.networkInterfaceDefault()
       ]);
 
-      const network = await si.networkStats(defaultInterface);
+      let network = null;
+      if (defaultInterface) {
+        try {
+          network = await si.networkStats(defaultInterface);
+        } catch (err) {
+          console.error('網路資訊取得失敗:', err.message);
+        }
+      }
 
       const cpu = cpuData.currentLoad.toFixed(2);
       const usedMem = formatBytes(mem.used);
@@ -62,15 +63,20 @@ function formatBytes(bytes) {
       const memUsagePercent = ((mem.used / mem.total) * 100).toFixed(2);
       const memActive = formatBytes(mem.active);
       let isCharging = battery.isCharging ? '充電中' : '未充電';
-      let timeRemaining = battery.timeRemaining ? `剩餘時間 : ${secondToTime('',battery.timeRemaining)}` : '';
+      let timeRemaining = battery.timeRemaining ? `剩餘時間 : ${formatUptime(battery.timeRemaining)}` : '';
 
       console.clear();
       console.log('===效能監測===');
       console.log(`CPU : ${cpu}%`);
       console.log(`記憶體 : ${usedMem} / ${totalMem} (${memUsagePercent}%) | 活躍:${memActive}`);
-      console.log(`系統運行時間 : ${secondToTime('',Math.floor(os.uptime()))}`);
-      console.log(`電池容量 : ${battery.percent}% ${isCharging} ${timeRemaining}`);
-      console.log(`網路 : ↓:${formatBytes(network[0].rx_sec)}/s / ↑:${formatBytes(network[0].tx_sec)}/s`);
+      console.log(`系統運行時間 : ${formatUptime(Math.floor(os.uptime()))}`);
+      console.log(`電池容量 : ${battery.percent || '無'}% ${isCharging} ${timeRemaining}`);
+
+      if (network && network.length > 0) {
+        console.log(`網路 : ↓:${formatBytes(network[0].rx_sec || 0)}/s / ↑:${formatBytes(network[0].tx_sec || 0)}/s`);
+      } else {
+        console.log('網路 : 無可用介面');
+      }
 
       console.log('|s 暫停|c 退出|');
 
@@ -80,11 +86,41 @@ function formatBytes(bytes) {
     }
   }
 
-let isRunning = true;
-let intervalId = setInterval(getSystemInfo, 1000);
+const monitor = {
+  interval: null,
+  isRunning: false,
+
+  start() {
+    if (!this.isRunning) {
+      this.interval = setInterval(getSystemInfo, 1000);
+      this.isRunning = true;
+    }
+  },
+
+  stop() {
+    if (this.isRunning) {
+      clearInterval(this.interval);
+      this.interval = null;
+      this.isRunning = false;
+    }
+  },
+
+  pause() {
+    this.stop();
+    console.clear();
+    console.log('監測已暫停，|r 繼續|c 退出|');
+  },
+
+  resume() {
+    this.start();
+    console.log('監測運行');
+  }
+};
+
+monitor.start();
 
 function gracefulShutdown() {
-  clearInterval(intervalId);
+  monitor.stop();
   if (process.stdin.isTTY) {
     process.stdin.setRawMode(false);
   }
@@ -97,19 +133,19 @@ process.on('SIGINT', gracefulShutdown);
 process.on('SIGTERM', gracefulShutdown);
 
 process.stdin.on('keypress', (key) => {
-  if (key === 'c') {
-    gracefulShutdown();
-  }else if (key === 's') {
-      if (isRunning) {
-        clearInterval(intervalId);
-        isRunning = false;
-        console.clear();
-        console.log('監測已暫停，|r 繼續|c 退出|');
+  switch (key) {
+    case 'c':
+      gracefulShutdown();
+      break;
+    case 's':
+      if (monitor.isRunning) {
+        monitor.pause();
       }
-    } else if (key === 'r') {
-      if (!isRunning) {
-        intervalId = setInterval(getSystemInfo, 1000);
-        isRunning = true;
-        console.log('監測運行');
+      break;
+    case 'r':
+      if (!monitor.isRunning) {
+        monitor.resume();
       }
-}})
+      break;
+  }
+});
